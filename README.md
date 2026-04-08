@@ -1,3 +1,13 @@
+---
+title: SRE OpenEnv Environment
+emoji: 🤖
+colorFrom: blue
+colorTo: red
+sdk: docker
+app_port: 7860
+pinned: false
+---
+
 # SRE Incident Debugging Environment
 
 An OpenEnv-compatible environment for training and evaluating AI agents in Site Reliability Engineering incident debugging scenarios.
