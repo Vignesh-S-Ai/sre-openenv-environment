@@ -1,0 +1,113 @@
+name: sre_incident_debugging
+version: 1.0.0
+description: SRE Incident Debugging Environment for autonomous incident resolution
+
+environment:
+  type: discrete
+  framework: openenv
+
+action_space:
+  type: discrete
+  actions:
+    - name: check_logs
+      description: Analyze service logs to identify issues
+      reward_weight: 0.5
+    - name: fix_env_variable
+      description: Fix environment variable misconfiguration
+      reward_weight: 1.0
+      applicable_tasks:
+        - easy_bad_env_var
+    - name: restart_service
+      description: Restart the affected service
+      reward_weight: 0.5
+    - name: scale_service
+      description: Scale up/down service replicas
+      reward_weight: 1.0
+      applicable_tasks:
+        - medium_cascade
+    - name: rollback_deployment
+      description: Rollback to previous deployment version
+      reward_weight: 1.0
+      applicable_tasks:
+        - hard_phantom_leak
+
+observation_space:
+  type: dict
+  keys:
+    - task
+    - description
+    - step
+    - symptom
+    - root_cause
+    - logs
+    - service_status
+    - metrics
+    - last_action
+    - action_history
+    - done
+
+tasks:
+  - id: easy_bad_env_var
+    name: Environment Variable Misconfiguration
+    difficulty: easy
+    description: A service is returning 500 errors due to a misconfigured DATABASE_URL environment variable
+    correct_action: fix_env_variable
+    partial_actions:
+      - check_logs
+    symptom: Service returning 500 errors
+    root_cause: DATABASE_URL points to wrong endpoint
+    max_steps: 5
+
+  - id: medium_cascade
+    name: Cascading Service Failure
+    difficulty: medium
+    description: High load is causing cascading failures across services
+    correct_action: scale_service
+    partial_actions:
+      - check_logs
+      - restart_service
+    symptom: High latency and timeouts
+    root_cause: Service pods at 100% CPU
+    max_steps: 5
+
+  - id: hard_phantom_leak
+    name: Memory Leak Detection
+    difficulty: hard
+    description: Memory leak causing gradual OOM kills requiring deployment rollback
+    correct_action: rollback_deployment
+    partial_actions:
+      - check_logs
+      - restart_service
+    symptom: Gradual memory increase leading to OOM
+    root_cause: Memory leak in latest deployment
+    max_steps: 5
+
+reward_system:
+  correct_action: 1.0
+  partial_action: 0.5
+  wrong_action: 0.0
+  normalization: min-max
+  score_range: [0, 1]
+
+api:
+  endpoints:
+    - path: /reset
+      method: POST
+      description: Reset environment and optionally select a task
+    - path: /step
+      method: POST
+      description: Execute an action
+    - path: /state
+      method: GET
+      description: Get current environment state
+  response_format: json
+  port: 7860
+
+validation:
+  required_endpoints:
+    - /reset
+    - /step
+    - /state
+  timeout_seconds: 30
+  memory_limit_mb: 8192
+  cpu_cores: 2
