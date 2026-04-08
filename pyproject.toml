@@ -5,13 +5,18 @@ description = "SRE Incident Debugging OpenEnv Environment"
 authors = [
   { name="Vignesh S", email="vigneshsekar255@gmail.com" }
 ]
+
 dependencies = [
   "fastapi",
   "uvicorn",
   "pydantic",
   "openai",
-  "requests"
+  "requests",
+  "openenv>=0.2.0"
 ]
+
+[project.scripts]
+server = "app:main"
 
 [build-system]
 requires = ["setuptools", "wheel"]
