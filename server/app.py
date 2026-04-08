@@ -1,11 +1,14 @@
 """FastAPI server for OpenEnv SRE Incident Debugging Environment."""
 
 import os
+import sys
+from pathlib import Path
 from typing import Optional, Dict, Any, List
 
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel
 
+sys.path.insert(0, str(Path(__file__).parent.parent))
 from sre_env import SREEnv
 
 
@@ -180,7 +183,7 @@ def main():
     import uvicorn
     import os
 
-    uvicorn.run("app:app", host="0.0.0.0", port=int(os.getenv("PORT", 7860)))
+    uvicorn.run("server.app:app", host="0.0.0.0", port=int(os.getenv("PORT", 8000)))
 
 
 if __name__ == "__main__":
