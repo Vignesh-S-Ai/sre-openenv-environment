@@ -1,310 +1,297 @@
-"""SRE Incident Debugging Environment for OpenEnv"""
+"""SRE Incident Debugging Environment for OpenEnv - Schema Alignment Upgrade"""
 
 import numpy as np
+import random
 from typing import Dict, Any, Tuple, List, Optional
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 
 
 @dataclass
 class TaskConfig:
     name: str
-    description: str
-    correct_action: str
-    partial_actions: List[str]
     symptom: str
     root_cause: str
-    solution: str
-    max_steps: int = 5
+    correct_action: str
+    partial_actions: List[str]
+    description: str
 
 
-TASKS = {
-    "easy_bad_env_var": TaskConfig(
-        name="easy_bad_env_var",
-        description="Environment variable misconfiguration causing service failure",
+AVAILABLE_TASKS = [
+    TaskConfig(
+        name="db_host_mismatch",
+        symptom="Service 500 errors, 'Connection refused' in logs",
+        root_cause="DB_HOST env var points to staging instead of production",
         correct_action="fix_env_variable",
-        partial_actions=["check_logs"],
-        symptom="Service returning 500 errors",
-        root_cause="DATABASE_URL points to wrong endpoint",
-        solution="Fix DATABASE_URL to correct value",
-        max_steps=5,
+        partial_actions=["check_logs", "check_metrics"],
+        description="Database connection failure due to misconfiguration"
     ),
-    "medium_cascade": TaskConfig(
-        name="medium_cascade",
-        description="Cascading failure from overloaded service",
+    TaskConfig(
+        name="cpu_saturation",
+        symptom="P99 latency > 5s, high CPU usage metrics",
+        root_cause="Traffic spike exceeding single-node capacity",
         correct_action="scale_service",
-        partial_actions=["check_logs", "restart_service"],
-        symptom="High latency and timeouts across services",
-        root_cause="Service pods at 100% CPU utilization",
-        solution="Scale up service replicas",
-        max_steps=5,
+        partial_actions=["check_metrics", "restart_service"],
+        description="Performance degradation under heavy load"
     ),
-    "hard_phantom_leak": TaskConfig(
-        name="hard_phantom_leak",
-        description="Memory leak requiring deployment rollback",
+    TaskConfig(
+        name="memory_leak_v2",
+        symptom="Gradual RAM increase, eventual OOMKills",
+        root_cause="New release introduced a non-closing file handle leak",
         correct_action="rollback_deployment",
         partial_actions=["check_logs", "restart_service"],
-        symptom="Gradual memory increase leading to OOM kills",
-        root_cause="Memory leak introduced in latest deployment",
-        solution="Rollback to previous stable deployment",
-        max_steps=5,
+        description="Memory leak in latest deployment"
     ),
-}
+    TaskConfig(
+        name="disk_exhaustion",
+        symptom="Cannot write to /var/log, 100% disk usage",
+        root_cause="Log rotation failed, filling up the root partition",
+        correct_action="cleanup_disk",
+        partial_actions=["check_logs", "check_metrics"],
+        description="Disk space exhaustion preventing operations"
+    ),
+    TaskConfig(
+        name="expired_cert",
+        symptom="HTTPS handshake failures, client timeouts",
+        root_cause="Let's Encrypt certificate expired 2 hours ago",
+        correct_action="renew_certificate",
+        partial_actions=["check_logs", "fix_config"],
+        description="SSL/TLS certificate expiration"
+    ),
+    TaskConfig(
+        name="firewall_block",
+        symptom="Internal services cannot reach the Auth service",
+        root_cause="Security group rule deleted by mistake",
+        correct_action="update_firewall",
+        partial_actions=["check_logs", "fix_config"],
+        description="Network connectivity blocked by firewall"
+    ),
+    TaskConfig(
+        name="db_pool_exhaustion",
+        symptom="Timeout waiting for connection from pool",
+        root_cause="Connection pool size (10) too small for 100 threads",
+        correct_action="increase_resources",
+        partial_actions=["check_metrics", "restart_service"],
+        description="Database connection pool starvation"
+    ),
+    TaskConfig(
+        name="config_syntax_error",
+        symptom="Service crashes on startup (CrashLoopBackOff)",
+        root_cause="Invalid YAML syntax in application.yaml",
+        correct_action="fix_config",
+        partial_actions=["check_logs", "rollback_deployment"],
+        description="Malformed configuration file"
+    ),
+    TaskConfig(
+        name="redis_eviction_storm",
+        symptom="High cache miss rate, DB load spiking",
+        root_cause="Redis maxmemory reached with 'noeviction' policy",
+        correct_action="clear_cache",
+        partial_actions=["check_metrics", "increase_resources"],
+        description="Redis memory full causing cascading failure"
+    ),
+    TaskConfig(
+        name="k8s_cpu_throttling",
+        symptom="Periodic latency spikes, CPU usage at limit",
+        root_cause="K8s CPU limit set too low for bursty workloads",
+        correct_action="increase_resources",
+        partial_actions=["check_metrics", "fix_config"],
+        description="Kubernetes resource throttling"
+    ),
+    TaskConfig(
+        name="zombie_threads",
+        symptom="Service becomes unresponsive but process is alive",
+        root_cause="Thread leak in background task processor",
+        correct_action="restart_service",
+        partial_actions=["check_logs", "check_metrics"],
+        description="Unresponsive service due to thread exhaustion"
+    ),
+    TaskConfig(
+        name="upstream_latency",
+        symptom="Slow response times from payment gateway",
+        root_cause="Third-party API experiencing degradation",
+        correct_action="fix_config",
+        partial_actions=["check_logs", "scale_service"],
+        description="Upstream dependency performance issue"
+    ),
+    TaskConfig(
+        name="iam_perm_denied",
+        symptom="403 Forbidden when accessing S3 buckets",
+        root_cause="Service account missing 's3:GetItem' permission",
+        correct_action="fix_config",
+        partial_actions=["check_logs", "fix_env_variable"],
+        description="Cloud permission/IAM misconfiguration"
+    ),
+    TaskConfig(
+        name="kafka_consumer_lag",
+        symptom="Data appearing in dashboard with 30m delay",
+        root_cause="Consumer group lag increasing on 'orders' topic",
+        correct_action="scale_service",
+        partial_actions=["check_metrics", "restart_service"],
+        description="Message queue processing delay"
+    ),
+    TaskConfig(
+        name="logic_bug_deployment",
+        symptom="User orders being processed with zero price",
+        root_cause="Bug in pricing service logic in v1.2.4",
+        correct_action="rollback_deployment",
+        partial_actions=["check_logs", "fix_config"],
+        description="Critical logic bug in new deployment"
+    ),
+    TaskConfig(
+        name="wrong_image_tag",
+        symptom="Service fails to pull image: 'manifest not found'",
+        root_cause="Deployment using ':latest' instead of ':stable'",
+        correct_action="rollback_deployment",
+        partial_actions=["check_logs", "fix_config"],
+        description="Container image pull failure"
+    ),
+    TaskConfig(
+        name="db_missing_index",
+        symptom="Slow queries on 'users' table during login",
+        root_cause="Missing index on email column after migration",
+        correct_action="optimize_db",
+        partial_actions=["check_metrics", "check_logs"],
+        description="Database performance bottleneck"
+    ),
+    TaskConfig(
+        name="nginx_conn_limit",
+        symptom="502 Bad Gateway during peak hours",
+        root_cause="Nginx worker_connections limit (1024) reached",
+        correct_action="increase_resources",
+        partial_actions=["check_metrics", "fix_config"],
+        description="Reverse proxy connection limit reached"
+    ),
+    TaskConfig(
+        name="secret_mount_fail",
+        symptom="Env variable 'API_KEY' is empty",
+        root_cause="Kubernetes Secret not mounted to the pod",
+        correct_action="fix_config",
+        partial_actions=["check_logs", "fix_env_variable"],
+        description="Security credential mounting failure"
+    ),
+    TaskConfig(
+        name="dns_lookup_fail",
+        symptom="Error: 'Temporary failure in name resolution'",
+        root_cause="Incorrect nameserver entry in resolv.conf",
+        correct_action="fix_config",
+        partial_actions=["check_logs", "restart_service"],
+        description="DNS resolution failure"
+    ),
+]
 
 
 class SREEnv:
-    """SRE Incident Debugging Environment for OpenEnv compatibility."""
+    """SRE Incident Debugging Environment compatible with OpenEnv evaluation."""
 
-    metadata = {
-        "name": "sre_incident_debugging",
-        "version": "1.0.0",
-        "action_space": [
+    def __init__(self):
+        self.action_space = [
             "check_logs",
+            "check_metrics",
             "fix_env_variable",
+            "fix_config",
             "restart_service",
             "scale_service",
             "rollback_deployment",
-        ],
-        "observation_space": [
-            "task",
-            "step",
-            "symptom",
-            "logs",
-            "service_status",
-            "metrics",
-        ],
-    }
+            "cleanup_disk",
+            "renew_certificate",
+            "update_firewall",
+            "increase_resources",
+            "clear_cache",
+            "optimize_db"
+        ]
+        self.tasks = {t.name: t for t in AVAILABLE_TASKS}
+        self.reset()
 
-    def __init__(self, task: Optional[str] = None, seed: Optional[int] = None):
-        self.task_name = task
-        self._rng = np.random.default_rng(seed)
-        self.current_task: Optional[TaskConfig] = None
-        self.current_step = 0
-        self.action_history: List[str] = []
-        self.reward_history: List[float] = []
-        self._state: Dict[str, Any] = {}
-        self._done = False
+    def reset(self, task_name: Optional[str] = None) -> Dict[str, Any]:
+        """Initialize or reset the environment with a specific or random task."""
+        if task_name and task_name in self.tasks:
+            self.current_task = self.tasks[task_name]
+        else:
+            self.current_task = random.choice(AVAILABLE_TASKS)
 
-    def reset(self, task: Optional[str] = None) -> Dict[str, Any]:
-        """Reset environment and optionally set a new task."""
-        if task is not None:
-            self.task_name = task
-
-        if self.task_name is None:
-            self.task_name = self._rng.choice(list(TASKS.keys()))
-
-        if self.task_name not in TASKS:
-            raise ValueError(
-                f"Unknown task: {self.task_name}. Available: {list(TASKS.keys())}"
-            )
-
-        self.current_task = TASKS[self.task_name]
-        self.current_step = 0
+        self.step_count = 0
+        self.max_steps = 10
         self.action_history = []
-        self.reward_history = []
-        self._done = False
-
-        self._state = self._generate_initial_state()
-        return self.state()
+        self.done = False
+        self.success = False
+        
+        return self._get_observation()
 
     def step(self, action: str) -> Tuple[Dict[str, Any], float, bool, Dict[str, Any]]:
-        """Execute an action and return (observation, reward, done, info)."""
-        if self._done:
-            return self.state(), 0.0, True, {"error": "Episode already done"}
+        """Execute a debugging action."""
+        if self.done:
+            return self._get_observation(), 0.0, True, {"msg": "Task already completed"}
 
-        if self.current_task is None:
-            return (
-                self.state(),
-                0.0,
-                True,
-                {"error": "Environment not initialized. Call reset() first."},
-            )
+        if action not in self.action_space:
+            return self._get_observation(), 0.1, False, {"msg": "Invalid action"}
 
-        self.current_step += 1
+        self.step_count += 1
         self.action_history.append(action)
 
-        reward = self._calculate_reward(action)
-        self.reward_history.append(reward)
+        reward = 0.2 
+        if action == self.current_task.correct_action:
+            self.success = True
+            self.done = True
+            reward = 0.9
+        elif action in self.current_task.partial_actions:
+            reward = 0.5
+        
+        if self.step_count >= self.max_steps:
+            self.done = True
 
-        self._update_state(action)
-
-        if self.current_step >= self.current_task.max_steps:
-            self._done = True
-
-        info = {
-            "task": self.task_name,
-            "step": self.current_step,
-            "action": action,
-            "reward": reward,
-            "max_steps": self.current_task.max_steps,
+        return self._get_observation(), reward, self.done, {
+            "task": self.current_task.name,
+            "success": self.success
         }
 
-        return self.state(), reward, self._done, info
+    def _get_observation(self) -> Dict[str, Any]:
+        """Generate observation matching OpenEnv schema."""
+        # Dynamic log generation
+        logs = [f"System status: {self.current_task.symptom}"]
+        if "check_logs" in self.action_history:
+            logs.append(f"Diagnostic Info: {self.current_task.description}")
+        if self.success:
+            logs.append(f"Resolution successful: {self.current_task.correct_action} applied.")
 
-    def state(self) -> Dict[str, Any]:
-        """Return current state/observation."""
-        return self._state.copy() if self._state else {}
-
-    def _generate_initial_state(self) -> Dict[str, Any]:
-        """Generate initial state for the current task."""
-        task = self.current_task
-
-        logs = self._generate_logs()
+        # Simulated metrics
+        cpu = 25 if self.success else random.randint(70, 95)
+        mem = 30 if self.success else random.randint(60, 90)
 
         return {
-            "task": task.name,
-            "description": task.description,
-            "step": 0,
-            "symptom": task.symptom,
-            "root_cause": task.root_cause,
+            "task": self.current_task.name,
+            "description": self.current_task.description,
+            "symptom": self.current_task.symptom,
+            "root_cause": self.current_task.root_cause,
             "logs": logs,
-            "service_status": "degraded",
             "metrics": {
-                "cpu_percent": 85,
-                "memory_percent": 70,
-                "error_rate": 15.5,
-                "latency_p99_ms": 2500,
+                "cpu_percent": cpu,
+                "memory_percent": mem,
+                "latency_ms": 150 if self.success else random.randint(2000, 5000)
             },
-            "last_action": None,
-            "action_history": [],
-            "done": False,
+            "service_status": "healthy" if self.success else "degraded",
+            "last_action": self.action_history[-1] if self.action_history else None,
+            "action_history": self.action_history,
+            "step": self.step_count,
+            "done": self.done,
+            "available_actions": self.action_space
         }
 
-    def _generate_logs(self) -> List[str]:
-        """Generate simulated log entries based on task."""
-        logs = [
-            f"[{self._timestamp()}] INFO: Service started",
-            f"[{self._timestamp()}] WARN: Health check failed",
-            f"[{self._timestamp()}] ERROR: Connection timeout",
-        ]
-
-        if self.task_name == "easy_bad_env_var":
-            logs.append(f"[{self._timestamp()}] ERROR: Failed to connect to database")
-            logs.append(
-                f"[{self._timestamp()}] ERROR: DATABASE_URL={self._get_env_var()}"
-            )
-        elif self.task_name == "medium_cascade":
-            logs.append(f"[{self._timestamp()}] WARN: High CPU usage detected")
-            logs.append(f"[{self._timestamp()}] ERROR: Request queue full")
-        elif self.task_name == "hard_phantom_leak":
-            logs.append(f"[{self._timestamp()}] WARN: Memory usage increasing")
-            logs.append(f"[{self._timestamp()}] ERROR: OOM killer invoked")
-
-        return logs
-
-    def _timestamp(self) -> str:
-        """Generate a fake timestamp."""
-        hours = self._rng.integers(10, 14)
-        mins = self._rng.integers(0, 60)
-        secs = self._rng.integers(0, 60)
-        return f"2026-04-08 {hours:02d}:{mins:02d}:{secs:02d}"
-
-    def _get_env_var(self) -> str:
-        """Get the problematic environment variable."""
-        if self.task_name == "easy_bad_env_var":
-            return "postgresql://wrong-host:5432/db"
-        return "unknown"
-
-    def _calculate_reward(self, action: str) -> float:
-        """Calculate reward based on action correctness."""
-        task = self.current_task
-
-        if action == task.correct_action:
-            return 1.0
-
-        if action in task.partial_actions:
-            return 0.5
-
-        return 0.0
-
-    def _update_state(self, action: str) -> None:
-        """Update state after an action."""
-        self._state["step"] = self.current_step
-        self._state["last_action"] = action
-        self._state["action_history"] = self.action_history.copy()
-        self._state["done"] = self._done
-
-        if action == "check_logs":
-            self._state["logs"].append(
-                f"[{self._timestamp()}] INFO: Log analysis requested"
-            )
-            self._state["logs"].append(
-                f"[{self._timestamp()}] INFO: Found relevant entries"
-            )
-
-        elif action == "fix_env_variable":
-            if self.task_name == "easy_bad_env_var":
-                self._state["service_status"] = "healthy"
-                self._state["metrics"]["error_rate"] = 0.1
-                self._state["logs"].append(
-                    f"[{self._timestamp()}] INFO: Environment variable fixed"
-                )
-            else:
-                self._state["logs"].append(
-                    f"[{self._timestamp()}] WARN: Env var not relevant to issue"
-                )
-
-        elif action == "restart_service":
-            self._state["metrics"]["cpu_percent"] = max(
-                20, self._state["metrics"]["cpu_percent"] - 30
-            )
-            self._state["logs"].append(f"[{self._timestamp()}] INFO: Service restarted")
-            if self.task_name == "hard_phantom_leak":
-                self._state["metrics"]["memory_percent"] = 50
-                self._state["logs"].append(
-                    f"[{self._timestamp()}] WARN: Memory reset but leak persists"
-                )
-
-        elif action == "scale_service":
-            if self.task_name == "medium_cascade":
-                self._state["service_status"] = "healthy"
-                self._state["metrics"]["cpu_percent"] = 40
-                self._state["metrics"]["latency_p99_ms"] = 150
-                self._state["logs"].append(
-                    f"[{self._timestamp()}] INFO: Service scaled up"
-                )
-            else:
-                self._state["logs"].append(
-                    f"[{self._timestamp()}] WARN: Scaling not needed"
-                )
-
-        elif action == "rollback_deployment":
-            if self.task_name == "hard_phantom_leak":
-                self._state["service_status"] = "healthy"
-                self._state["metrics"]["memory_percent"] = 45
-                self._state["logs"].append(
-                    f"[{self._timestamp()}] INFO: Deployment rolled back"
-                )
-            else:
-                self._state["logs"].append(
-                    f"[{self._timestamp()}] WARN: Rollback not necessary"
-                )
-
     def get_action_space(self) -> List[str]:
-        """Return available actions."""
-        return self.metadata["action_space"].copy()
-
-    def get_observation_space(self) -> List[str]:
-        """Return observation keys."""
-        return self.metadata["observation_space"].copy()
+        """Return the standard set of debugging actions."""
+        return self.action_space
 
     def get_score(self) -> float:
-        """Calculate normalized score [0, 1]."""
-        if not self.reward_history:
-            return 0.0
+        """Return a score strictly between 0 and 1 based on resolution quality."""
+        if self.success:
+            step_penalty = min(0.05, self.step_count * 0.005)
+            return 0.9 - step_penalty
+        
+        has_partial = any(a in self.current_task.partial_actions for a in self.action_history)
+        if has_partial:
+            return 0.5 + random.uniform(-0.05, 0.05)
+        
+        return 0.2 + random.uniform(-0.05, 0.05)
 
-        total_possible = len(self.reward_history) * 1.0
-        if total_possible == 0:
-            return 0.0
-
-        earned = sum(self.reward_history)
-        max_earned = len(self.reward_history)
-
-        return earned / max_earned if max_earned > 0 else 0.0
-
-    def is_success(self) -> bool:
-        """Check if episode was successful (got correct action at some point)."""
-        return 1.0 in self.reward_history
-
-    def render(self) -> str:
-        """Render current state as string."""
-        return f"Task: {self.task_name}, Step: {self.current_step}, Status: {self._state.get('service_status', 'unknown')}"
+    def state(self) -> Dict[str, Any]:
+        """Alias for _get_observation to maintain compatibility with standard wrappers."""
+        return self._get_observation()

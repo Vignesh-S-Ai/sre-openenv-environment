@@ -1,28 +1,25 @@
 """FastAPI server for SRE Incident Debugging Environment."""
 
 import os
-import json
-from typing import Dict, Any, Optional
+from typing import Dict, Any, Optional, List
 from fastapi import FastAPI, HTTPException
-from fastapi.responses import JSONResponse
-from pydantic import BaseModel, Field
+from pydantic import BaseModel
 import uvicorn
 
 from sre_env import SREEnv
 
 
 app = FastAPI(title="SRE Incident Debugging Environment", version="1.0.0")
-
 env: Optional[SREEnv] = None
 
 
 class ResetRequest(BaseModel):
-    task: Optional[str] = Field(None, description="Task to run (optional)")
-    seed: Optional[int] = Field(None, description="Random seed (optional)")
+    task: Optional[str] = None
+    seed: Optional[int] = None
 
 
 class StepRequest(BaseModel):
-    action: str = Field(..., description="Action to execute")
+    action: str
 
 
 class StateResponse(BaseModel):
@@ -31,13 +28,13 @@ class StateResponse(BaseModel):
     step: int = 0
     symptom: Optional[str] = None
     root_cause: Optional[str] = None
-    logs: list = []
+    logs: List[str] = []
     service_status: str = "unknown"
     metrics: Dict[str, Any] = {}
     last_action: Optional[str] = None
-    action_history: list = []
+    action_history: List[str] = []
     done: bool = False
-    available_actions: list = []
+    available_actions: List[str] = []
 
 
 class StepResponse(BaseModel):
@@ -50,41 +47,37 @@ class StepResponse(BaseModel):
 
 @app.on_event("startup")
 async def startup_event():
-    """Initialize environment on startup."""
     global env
     env = SREEnv()
 
 
 @app.get("/")
 async def root():
-    """Root endpoint."""
     return {
         "name": "SRE Incident Debugging Environment",
         "version": "1.0.0",
-        "endpoints": ["/reset", "/step", "/state"],
+        "endpoints": ["/reset", "/step", "/state", "/health"],
     }
 
 
 @app.post("/reset", response_model=StateResponse)
 async def reset(request: Optional[ResetRequest] = None):
-    """Reset the environment."""
     global env
 
     if env is None:
         env = SREEnv()
 
     task = request.task if request else None
-    seed = request.seed if request else None
 
-    if task and task not in ["easy_bad_env_var", "medium_cascade", "hard_phantom_leak"]:
+    if task and task not in env.get_available_tasks():
         raise HTTPException(
             status_code=400,
-            detail=f"Invalid task. Available: {['easy_bad_env_var', 'medium_cascade', 'hard_phantom_leak']}",
+            detail=f"Invalid task. Available: {env.get_available_tasks()}",
         )
 
-    state = env.reset(task=task)
+    state = env.reset(task_name=task)
 
-    response = StateResponse(
+    return StateResponse(
         task=state.get("task"),
         description=state.get("description"),
         step=state.get("step", 0),
@@ -99,12 +92,9 @@ async def reset(request: Optional[ResetRequest] = None):
         available_actions=env.get_action_space(),
     )
 
-    return response
-
 
 @app.post("/step", response_model=StepResponse)
 async def step(request: StepRequest):
-    """Execute an action in the environment."""
     global env
 
     if env is None:
@@ -121,37 +111,17 @@ async def step(request: StepRequest):
     observation, reward, done, info = env.step(request.action)
     score = env.get_score()
 
-    response = StepResponse(
-        observation={
-            "task": observation.get("task"),
-            "step": observation.get("step"),
-            "symptom": observation.get("symptom"),
-            "logs": observation.get("logs", []),
-            "service_status": observation.get("service_status"),
-            "metrics": observation.get("metrics", {}),
-            "last_action": observation.get("last_action"),
-            "action_history": observation.get("action_history", []),
-            "done": observation.get("done", done),
-            "available_actions": valid_actions,
-        },
+    return StepResponse(
+        observation=observation,
         reward=round(reward, 2),
         done=done,
-        info={
-            "task": info.get("task"),
-            "step": info.get("step"),
-            "action": info.get("action"),
-            "reward": round(info.get("reward", 0.0), 2),
-            "max_steps": info.get("max_steps"),
-        },
+        info=info,
         score=round(score, 2),
     )
-
-    return response
 
 
 @app.get("/state", response_model=StateResponse)
 async def get_state():
-    """Get current environment state."""
     global env
 
     if env is None:
@@ -159,10 +129,9 @@ async def get_state():
             status_code=400, detail="Environment not initialized. Call /reset first."
         )
 
-    state = env.state()
-    valid_actions = env.get_action_space()
+    state = env._get_observation()
 
-    response = StateResponse(
+    return StateResponse(
         task=state.get("task"),
         description=state.get("description"),
         step=state.get("step", 0),
@@ -174,39 +143,33 @@ async def get_state():
         last_action=state.get("last_action"),
         action_history=state.get("action_history", []),
         done=state.get("done", False),
-        available_actions=valid_actions,
+        available_actions=env.get_action_space(),
     )
-
-    return response
 
 
 @app.get("/health")
 async def health():
-    """Health check endpoint."""
-    return {"status": "healthy"}
+    return {"status": "ok"}
 
 
 @app.get("/metrics")
 async def metrics():
-    """Get environment metrics."""
     global env
 
     if env is None:
-        return {"total_tasks": 0, "episodes_completed": 0}
+        return {"current_task": None, "score": 0.0, "success": False}
 
     return {
-        "current_task": env.task_name,
-        "current_step": env.current_step,
+        "current_task": env.current_task.name if env.current_task else None,
+        "step": env.step_count,
         "score": env.get_score(),
-        "is_success": env.is_success(),
+        "success": env.success,
     }
 
 
 def main():
-    """Run the FastAPI server."""
     host = os.getenv("HOST", "0.0.0.0")
-    port = int(os.getenv("PORT", "7860"))
-
+    port = int(os.getenv("PORT", 7860))
     uvicorn.run(app, host=host, port=port)
 
 
